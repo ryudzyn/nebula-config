@@ -213,14 +213,19 @@ void main() {
     // Рельєф
     float t = 0.1;
     float hit = -1.0;
-    for (int i = 0; i < 128; i++) {
+    bool escaped = false;
+    for (int i = 0; i < 160; i++) {
         vec3 p = ro + rd * t;
         float d = p.y - terrain(p.xz);
         if (d < 0.0015 * t) { hit = t; break; }
-        t += max(d * 0.55, 0.01 + t * 0.004);
+        // зблизька обережно (інакше сходинки на кручах), вдалині ширше -- там помилку не видно
+        t += max(d * mix(0.45, 0.7, smoothstep(12.0, 45.0, t)), 0.008 + t * 0.003);
         // вище найвищої вершини і летить угору -- це небо, далі шукати марно
-        if (t > 70.0 || (p.y > 7.0 && rd.y > 0.0)) break;
+        if (t > 70.0 || (p.y > 7.0 && rd.y > 0.0)) { escaped = true; break; }
     }
+    // Кроки скінчились, а промінь так і не втік у небо: він ковзає над самим схилом. Без цього
+    // такі пологі промені показували туман на місці гори -- "дірку" під далекими хребтами.
+    if (hit < 0.0 && !escaped) hit = t;
     // Вода -- площина WATER, якщо до неї ближче, ніж до землі
     float tw = rd.y < 0.0 ? (WATER - ro.y) / rd.y : -1.0;
     bool water = tw > 0.0 && (hit < 0.0 || tw < hit);
@@ -237,7 +242,9 @@ void main() {
         vec3 refl = skyColor(rr, z, false) * 0.85;
         // гори у воді: грубий пошук перетину відбитого променя з рельєфом
         float tr = 0.05;
+        // далеку воду й так ховає туман -- там гори у відбитті не шукаємо
         for (int i = 0; i < 28; i++) {
+            if (tw > 28.0) break;
             vec3 q = p + rr * tr;
             float d = q.y - terrain(q.xz);
             if (d < 0.004 * tr) {
@@ -259,7 +266,7 @@ void main() {
         vec3 n = normalAt(p.xz, hit);
         // повітряна перспектива: далеке синішає й світлішає
         float fog = 1.0 - exp(-hit * 0.045);
-        col = mix(shadeTerrain(p, n, hit < 45.0), fogCol, fog);
+        col = mix(shadeTerrain(p, n, hit < 32.0), fogCol, fog);
     }
 
     // Зграя птахів: раз на ~40 с перелітає долину клином, махаючи крилами
