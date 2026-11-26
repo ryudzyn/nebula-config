@@ -32,6 +32,7 @@ float hillAmp; float hillSharp; float peakAmp; float peakFrom; float valleyW;
 vec3 grassCol; vec3 forestCol; vec3 rockCol; vec3 waterCol;
 float forestLo; float forestHi; float forestDens; float meadowTop; float snowLine; float mistAmt;
 bool vineyards; bool castles; bool villages;
+float wallTo; float camY; float fogK; vec3 airTint; int treeSil; // висота камери, густина повітря, його відтінок, силуети дерев (0 нема, 1 ялини, 2 листяні)
 
 void setup() {
     int s = int(scene + 0.5);
@@ -41,23 +42,27 @@ void setup() {
     waterCol = vec3(0.03, 0.06, 0.08);
     forestLo = -0.95; forestHi = 1.8; forestDens = 0.6; meadowTop = 99.0; snowLine = 1.6; mistAmt = 0.075;
     vineyards = false; castles = false; villages = false;
+    wallTo = 7.5; camY = -0.15; fogK = 0.045; airTint = vec3(1.0); treeSil = 0;
     if (s == 0) { // Німеччина: пологі пагорби над широкою рікою, виноградники, замки, села
-        hillAmp = 0.78; hillSharp = 0.3; peakAmp = 0.0; valleyW = 1.25;
+        hillAmp = 0.95; hillSharp = 0.55; peakAmp = 0.0; valleyW = 1.7;
         grassCol = vec3(0.26, 0.38, 0.14); forestCol = vec3(0.10, 0.17, 0.07); rockCol = vec3(0.30, 0.29, 0.30);
         waterCol = vec3(0.04, 0.07, 0.07);
-        forestLo = 0.6; forestHi = 9.0; forestDens = 0.7; snowLine = 99.0; mistAmt = 0.09;
+        forestLo = 0.9; forestHi = 9.0; forestDens = 0.7; snowLine = 99.0; mistAmt = 0.07;
+        camY = -0.05; fogK = 0.055; airTint = vec3(1.08, 1.0, 0.86); treeSil = 2; wallTo = 3.6; // стрімкі береги ущелини
         vineyards = true; castles = true; villages = true;
     } else if (s == 1) { // Канада: високі гострі піки, суцільна тайга, бірюзова вода
-        hillAmp = 1.05; hillSharp = 1.0; peakAmp = 4.2; peakFrom = 3.5;
+        hillAmp = 1.15; hillSharp = 1.0; peakAmp = 4.6; peakFrom = 2.5; valleyW = 2.6;
         grassCol = vec3(0.18, 0.30, 0.14); forestCol = vec3(0.03, 0.10, 0.07); rockCol = vec3(0.34, 0.33, 0.33);
         waterCol = vec3(0.02, 0.17, 0.17);
-        forestLo = -1.0; forestHi = 2.6; forestDens = 0.7; snowLine = 2.4; mistAmt = 0.06;
+        forestLo = -1.0; forestHi = 2.6; forestDens = 0.8; snowLine = 2.4;
+        camY = 0.7; fogK = 0.022; airTint = vec3(0.82, 0.95, 1.15); treeSil = 1; mistAmt = 0.06;
         villages = false;
     } else if (s == 2) { // Карпати: м'які заокруглені гори, смереки, полонини нагорі, туман
-        hillAmp = 1.0; hillSharp = 0.15; peakAmp = 1.4; peakFrom = 5.0;
+        hillAmp = 0.9; hillSharp = 0.1; peakAmp = 1.2; peakFrom = 5.0; valleyW = 0.65;
         grassCol = vec3(0.32, 0.42, 0.17); forestCol = vec3(0.04, 0.12, 0.07); rockCol = vec3(0.33, 0.31, 0.28);
         waterCol = vec3(0.04, 0.07, 0.07);
-        forestLo = -0.95; forestHi = 2.0; forestDens = 0.75; meadowTop = 1.75; snowLine = 99.0; mistAmt = 0.12;
+        forestLo = -0.95; forestHi = 2.0; forestDens = 0.45; meadowTop = 0.7;
+        camY = -0.4; fogK = 0.04; airTint = vec3(0.95, 1.0, 1.05); treeSil = 1; snowLine = 99.0; mistAmt = 0.17;
         villages = true;
     }
 }
@@ -88,8 +93,8 @@ float castleAt(vec2 p) {
     float cz = floor(p.y / 30.0);
     if (hash2(vec2(cz, 4.0)) < 0.2) return 0.0;
     float side = hash2(vec2(cz, 8.0)) < 0.5 ? -1.0 : 1.0;
-    vec2 c = vec2(pathX(cz * 30.0 + 15.0) + side * (3.4 + hash2(vec2(cz, 2.0)) * 1.2), cz * 30.0 + 15.0);
-    vec2 q = (p - c) / 1.7; // масштаб замку
+    vec2 c = vec2(pathX(cz * 30.0 + 15.0) + side * valleyW * (2.9 + hash2(vec2(cz, 2.0)) * 0.6), cz * 30.0 + 15.0);
+    vec2 q = (p - c) / 2.6; // масштаб замку
     if (dot(q, q) > 1.0) return 0.0;
     float h = 0.0;
     float r = length(q);
@@ -97,7 +102,7 @@ float castleAt(vec2 p) {
     vec2 b = abs(q - vec2(0.0, 0.22));
     h = max(h, step(b.x, 0.28) * step(b.y, 0.12) * 0.3);                          // житловий корпус
     h = max(h, step(length(q - vec2(0.26, 0.34)), 0.07) * (0.45 + 0.12 * max(0.0, 1.0 - length(q - vec2(0.26, 0.34)) / 0.07)));
-    return h * 1.5;
+    return h * 2.3;
 }
 
 float terrainD(vec2 p, int detail) {
@@ -110,6 +115,21 @@ float terrainD(vec2 p, int detail) {
         h += peaks * peaks * peakAmp * smoothstep(peakFrom, peakFrom + 11.0, d);
     }
     if (castles) h += castleAt(p);
+    // силуети дерев: конуси-ялини або круглі крони, що стирчать над гребенями
+    if (treeSil > 0) {
+        float band = smoothstep(forestLo, forestLo + 0.35, h) * smoothstep(forestHi, forestHi - 0.5, h) * smoothstep(1.6, 3.0, d) * step(d, 14.0);
+        if (band > 0.0) {
+            float fm = smoothstep(0.55 - forestDens * 0.4, 0.75 - forestDens * 0.4, noise2(p * 1.1));
+            if (fm > 0.0) { // на галявинах дерев немає -- і рахувати нічого
+            vec2 tg = p * 2.1;
+            vec2 tc = floor(tg);
+            vec2 tf = fract(tg) - 0.5 - 0.35 * (vec2(hash2(tc + 1.3), hash2(tc + 4.1)) - 0.5);
+            float r = length(tf) / 0.42;
+            float tree = treeSil == 1 ? max(0.0, 1.0 - r) * 0.34 : sqrt(max(0.0, 1.0 - r * r)) * 0.16;
+            h += tree * (0.7 + 0.6 * hash2(tc + 9.0)) * fm * band;
+            }
+        }
+    }
     // крони дерев: дрібні горбики, лише для освітлення зблизька (detail >= 2), у смузі лісу
     if (detail >= 2) {
         float band = smoothstep(forestLo, forestLo + 0.35, h) * smoothstep(forestHi, forestHi - 0.7, h);
@@ -118,7 +138,7 @@ float terrainD(vec2 p, int detail) {
     }
     // долина: дно трохи нижче води біля маршруту, схили піднімаються обабіч
     float floorH = -1.25 + 0.25 * smoothstep(0.6, 2.6, d) + 0.08 * noise2(p * 0.7);
-    float valley = smoothstep(1.2, 7.5, d);
+    float valley = smoothstep(1.2, wallTo, d);
     return mix(floorH, max(h, floorH), valley);
 }
 
@@ -139,11 +159,11 @@ float sunShadow(vec3 p) {
     vec3 sd = normalize(SUN);
     float res = 1.0;
     float t = 0.08;
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 14; i++) {
         vec3 q = p + sd * t;
         float h = q.y - terrain(q.xz);
         res = min(res, 10.0 * h / t);
-        t += clamp(h * 0.8, 0.1, 1.2);
+        t += clamp(h * 0.9, 0.12, 1.5);
         if (res < 0.0 || t > 18.0 || q.y > 7.0) break;
     }
     return clamp(res, 0.0, 1.0);
@@ -226,10 +246,10 @@ vec3 shadeTerrain(vec3 p, vec3 n, bool shadowed) {
     if (vineyards) {
         vec3 sd0 = normalize(SUN);
         float sunny = smoothstep(0.0, 0.25, dot(normalize(n.xz + 1e-4), normalize(sd0.xz)));
-        float vband = smoothstep(-0.85, -0.6, p.y) * smoothstep(1.2, 0.8, p.y) * smoothstep(0.35, 0.5, slope) * smoothstep(0.97, 0.88, slope);
-        float vmask = vband * sunny * smoothstep(0.35, 0.5, noise2(p.xz * 0.6 + 3.0));
-        float rows = 0.5 + 0.5 * sin(p.y * 70.0 + noise2(p.xz * 2.0) * 2.0);
-        vec3 vine = mix(vec3(0.30, 0.24, 0.16), vec3(0.24, 0.40, 0.12), smoothstep(0.3, 0.7, rows));
+        float vband = smoothstep(-0.85, -0.6, p.y) * smoothstep(1.6, 1.1, p.y) * smoothstep(0.35, 0.5, slope) * smoothstep(0.97, 0.88, slope);
+        float vmask = vband * max(sunny, 0.5) * smoothstep(0.3, 0.45, noise2(p.xz * 0.6 + 3.0));
+        float rows = 0.5 + 0.5 * sin(p.y * 26.0 + noise2(p.xz * 2.0) * 1.5);
+        vec3 vine = mix(vec3(0.30, 0.30, 0.16), vec3(0.27, 0.44, 0.13), smoothstep(0.3, 0.7, rows));
         alb = mix(alb, vine, vmask);
         grass *= 1.0 - vmask;
     }
@@ -249,7 +269,7 @@ vec3 shadeTerrain(vec3 p, vec3 n, bool shadowed) {
     // замок: світлий камінь і темні дахи
     if (castles) {
         float ch = castleAt(p.xz);
-        if (ch > 0.0) alb = mix(vec3(0.62, 0.58, 0.52), vec3(0.22, 0.14, 0.12), step(0.93, ch));
+        if (ch > 0.0) alb = mix(vec3(0.66, 0.60, 0.52), vec3(0.30, 0.12, 0.10), step(1.43, ch));
     }
     // мокрий берег
     alb = mix(alb, vec3(0.12, 0.13, 0.10), smoothstep(WATER + 0.12, WATER, p.y));
@@ -284,8 +304,8 @@ void main() {
 
     // Камера: стала висота над річкою, дивиться туди, куди повертає долина
     float z = time * 0.55 + CAM_OFFSET * 25.0;
-    vec3 ro = vec3(pathX(z), -0.15, z);
-    vec3 ta = vec3(pathX(z + 5.0), -0.3, z + 5.0);
+    vec3 ro = vec3(pathX(z), camY, z);
+    vec3 ta = vec3(pathX(z + 5.0), camY - 0.15 - max(camY, 0.0) * 0.12, z + 5.0);
     vec3 fw = normalize(ta - ro);
     // крен у віраж: друга похідна маршруту
     float bank = (pathX(z + 3.0) - 2.0 * pathX(z) + pathX(z - 3.0)) * 0.18;
@@ -296,7 +316,7 @@ void main() {
 
     vec3 col = skyColor(rd, z, true);
     float sunAmt = pow(max(dot(rd, sunDir), 0.0), 3.0);
-    vec3 fogCol = mix(vec3(0.48, 0.47, 0.64), vec3(1.0, 0.64, 0.44), sunAmt);
+    vec3 fogCol = mix(vec3(0.48, 0.47, 0.64), vec3(1.0, 0.64, 0.44), sunAmt) * airTint;
     vec3 mistCol = mix(vec3(0.55, 0.56, 0.72), vec3(1.0, 0.72, 0.55), sunAmt);
 
     // Рельєф
@@ -370,14 +390,14 @@ void main() {
             wc = mix(wc, shadeTerrain(p, sn, false) * 0.75, shore);
             wc += vec3(0.6, 0.55, 0.6) * 0.12 * smoothstep(0.25, 0.0, abs(shore - 0.45)) * (0.7 + 0.3 * sin(time * 1.5 + p.z * 3.0));
         }
-        float fog = 1.0 - exp(-tw * 0.045);
+        float fog = 1.0 - exp(-tw * fogK);
         col = mix(wc, fogCol, fog);
     } else if (hit > 0.0) {
         dist = hit;
         vec3 p = ro + rd * hit;
         vec3 n = normalAt(p.xz, hit);
         // повітряна перспектива: далеке синішає й світлішає
-        float fog = 1.0 - exp(-hit * 0.045);
+        float fog = 1.0 - exp(-hit * fogK);
         col = mix(shadeTerrain(p, n, hit < 32.0), fogCol, fog);
     }
 
