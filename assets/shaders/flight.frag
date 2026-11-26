@@ -32,6 +32,7 @@ float hillAmp; float hillSharp; float peakAmp; float peakFrom; float valleyW;
 vec3 grassCol; vec3 forestCol; vec3 rockCol; vec3 waterCol;
 float forestLo; float forestHi; float forestDens; float meadowTop; float snowLine; float mistAmt;
 bool vineyards; bool castles; bool villages;
+float gDist; // відстань до точки, яку зараз фарбуємо: дрібні візерунки вдалині згасають
 float wallTo; float camY; float fogK; vec3 airTint; int treeSil; // висота камери, густина повітря, його відтінок, силуети дерев (0 нема, 1 ялини, 2 листяні)
 
 void setup() {
@@ -89,11 +90,20 @@ float hills(vec2 p, int detail) {
 
 // Замок на пагорбі над рікою (Рейн): донжон із конусом даху, стіна й кутова вежа.
 // Один на ~30 одиниць маршруту, на випадковому березі. Додається до висоти рельєфу.
-float castleAt(vec2 p) {
+// Центр найближчого замку вздовж маршруту (z -- ділянка), w = 0, якщо на цій ділянці замку немає
+vec3 castleNear(float z) {
+    float cz = floor(z / 30.0);
+    if (hash2(vec2(cz, 4.0)) < 0.2) return vec3(0.0);
+    float side = hash2(vec2(cz, 8.0)) < 0.5 ? -1.0 : 1.0;
+    return vec3(pathX(cz * 30.0 + 15.0) + side * valleyW * (2.9 + hash2(vec2(cz, 2.0)) * 0.6), cz * 30.0 + 15.0, 1.0);
+}
+
+float castleAt(vec2 p, out vec2 c) {
+    c = vec2(0.0);
     float cz = floor(p.y / 30.0);
     if (hash2(vec2(cz, 4.0)) < 0.2) return 0.0;
     float side = hash2(vec2(cz, 8.0)) < 0.5 ? -1.0 : 1.0;
-    vec2 c = vec2(pathX(cz * 30.0 + 15.0) + side * valleyW * (2.9 + hash2(vec2(cz, 2.0)) * 0.6), cz * 30.0 + 15.0);
+    c = vec2(pathX(cz * 30.0 + 15.0) + side * valleyW * (2.9 + hash2(vec2(cz, 2.0)) * 0.6), cz * 30.0 + 15.0);
     vec2 q = (p - c) / 2.6; // масштаб замку
     if (dot(q, q) > 1.0) return 0.0;
     float h = 0.0;
@@ -105,18 +115,33 @@ float castleAt(vec2 p) {
     return h * 2.3;
 }
 
-float terrainD(vec2 p, int detail) {
-    float d = abs(p.x - pathX(p.y));
-    d /= valleyW;
+// Гори й долина без дерев і замків: потрібні, щоб поставити замок на рівну основу
+float baseShape(vec2 p, int detail, out float d) {
+    d = abs(p.x - pathX(p.y)) / valleyW;
     float h = (hills(p, detail) + 1.2) * hillAmp - 1.2;
     // далі від річки гори вищі й гостріші -- хребти
     if (peakAmp > 0.0) {
         float peaks = 1.0 - abs(noise2(p * 0.045 + 7.0) * 2.0 - 1.0);
         h += peaks * peaks * peakAmp * smoothstep(peakFrom, peakFrom + 11.0, d);
     }
-    if (castles) h += castleAt(p);
-    // силуети дерев: конуси-ялини або круглі крони, що стирчать над гребенями
-    if (treeSil > 0) {
+    return h;
+}
+
+float valleyCut(vec2 p, float h, float d) {
+    // долина: дно трохи нижче води біля маршруту, схили піднімаються обабіч
+    float floorH = -1.25 + 0.25 * smoothstep(0.6, 2.6, d) + 0.08 * noise2(p * 0.7);
+    float valley = smoothstep(1.2, wallTo, d);
+    return mix(floorH, max(h, floorH), valley);
+}
+
+float terrainD(vec2 p, int detail) {
+    float d;
+    float h = baseShape(p, detail, d);
+    vec2 cc;
+    float cs = castles ? castleAt(p, cc) : 0.0;
+    float nearCastle = castles ? step(length(p - cc), 2.8) * step(0.001, dot(cc, cc)) : 0.0;
+    // силуети дерев: конуси-ялини або круглі крони, що стирчать над гребенями (не на замку)
+    if (treeSil > 0 && nearCastle < 0.5) {
         float band = smoothstep(forestLo, forestLo + 0.35, h) * smoothstep(forestHi, forestHi - 0.5, h) * smoothstep(1.6, 3.0, d) * step(d, 14.0);
         if (band > 0.0) {
             float fm = smoothstep(0.55 - forestDens * 0.4, 0.75 - forestDens * 0.4, noise2(p * 1.1));
@@ -130,16 +155,20 @@ float terrainD(vec2 p, int detail) {
             }
         }
     }
-    // крони дерев: дрібні горбики, лише для освітлення зблизька (detail >= 2), у смузі лісу
-    if (detail >= 2) {
+    // крони дерев: дрібні горбики лише зовсім зблизька (detail 3), інакше вдалині "кишить"
+    if (detail >= 3 && nearCastle < 0.5) {
         float band = smoothstep(forestLo, forestLo + 0.35, h) * smoothstep(forestHi, forestHi - 0.7, h);
         float fm = smoothstep(0.55 - forestDens * 0.4, 0.75 - forestDens * 0.4, noise2(p * 1.1)) * band;
-        h += fm * (noise2(p * 9.0) * 0.6 + noise2(p * 19.0) * 0.4) * 0.07;
+        h += fm * noise2(p * 9.0) * 0.05;
     }
-    // долина: дно трохи нижче води біля маршруту, схили піднімаються обабіч
-    float floorH = -1.25 + 0.25 * smoothstep(0.6, 2.6, d) + 0.08 * noise2(p * 0.7);
-    float valley = smoothstep(1.2, wallTo, d);
-    return mix(floorH, max(h, floorH), valley);
+    h = valleyCut(p, h, d);
+    // замок стоїть на рівній основі: висота від землі в його центрі, а не від схилу під кожною точкою
+    if (cs > 0.0) {
+        float dc;
+        float base = valleyCut(cc, baseShape(cc, 0, dc), dc);
+        h = max(h, base + cs);
+    }
+    return h;
 }
 
 float terrain(vec2 p) { return terrainD(p, 0); }
@@ -152,7 +181,7 @@ vec3 normalAt(vec2 p, float t) {
 }
 
 const vec3 SUN = vec3(-0.62, 0.13, 0.78);
-const vec3 MOON = vec3(0.45, 0.30, 0.84);
+const vec3 MOON = vec3(0.22, 0.52, 0.82); // вище над гребенями, щоб не сідав на гори й замки
 
 // М'яка тінь від сонця: промінь до сонця, наскільки близько він пройшов повз рельєф
 float sunShadow(vec3 p) {
@@ -190,7 +219,7 @@ vec3 skyColor(vec3 rd, float z, bool stars) {
     }
 
     // Місяць: куля з фазою, моря й дрібні кратери, нічний бік -- попеляве світло
-    float mr = 0.085;
+    float mr = 0.062;
     vec3 mrt = normalize(cross(vec3(0.0, 1.0, 0.0), moonDir));
     vec3 mup = cross(moonDir, mrt);
     vec2 mp = vec2(dot(rd, mrt), dot(rd, mup)) / mr;
@@ -236,10 +265,19 @@ vec3 shadeTerrain(vec3 p, vec3 n, bool shadowed) {
     // ліс -- смуга на пологих схилах між долиною й скелями, з кронами-горбиками
     float forestBand = smoothstep(forestLo, forestLo + 0.35, p.y) * smoothstep(forestHi, forestHi - 0.7, p.y);
     float forest = smoothstep(0.55 - forestDens * 0.4, 0.75 - forestDens * 0.4, noise2(p.xz * 1.1)) * smoothstep(0.3, 0.45, slope) * forestBand;
-    float crowns = noise2(p.xz * 9.0) * 0.6 + noise2(p.xz * 19.0) * 0.4;
+    // дрібні візерунки -- в координатах уздовж схилу: накладені згори, на кручі вони тягнуться в риски
+    // дрібні візерунки на кручах -- у координатах (вздовж ріки, висота), на пологому -- згори (xz).
+    // Змішуємо вже готові візерунки, а не координати: вага залежить від нахилу, а він тремтить
+    vec2 spA = p.xz;
+    vec2 spB = vec2(p.z, p.y * 1.3);
+    float wA = smoothstep(0.6, 0.85, slope);
+    float fine = smoothstep(25.0, 8.0, gDist); // найдрібніша октава лише зблизька, інакше зерно
+    float crA = noise2(spA * 9.0) * (0.6 + 0.4 * (1.0 - fine)) + noise2(spA * 19.0) * 0.4 * fine;
+    float crB = noise2(spB * 9.0) * (0.6 + 0.4 * (1.0 - fine)) + noise2(spB * 19.0) * 0.4 * fine;
+    float crowns = mix(crB, crA, wA);
     vec3 rock = mix(rockCol * 0.85, rockCol * 1.15, noise2(p.xz * 3.0 + p.y));
     rock *= 0.8 + 0.3 * noise2(vec2(p.x + p.z, p.y * 6.0) * 2.0); // шари породи
-    vec3 alb = mix(rock, grassCol * (0.85 + 0.3 * noise2(p.xz * 9.0)), grass);
+    vec3 alb = mix(rock, grassCol * (0.85 + 0.3 * mix(noise2(spB * 5.0), noise2(spA * 5.0), wA)), grass);
     // полонини: над лісом -- світлі луки (Карпати)
     alb = mix(alb, mix(grassCol, vec3(0.55, 0.55, 0.25), 0.35) * (0.9 + 0.2 * noise2(p.xz * 4.0)), smoothstep(meadowTop - 0.1, meadowTop + 0.2, p.y) * smoothstep(0.5, 0.7, slope));
     // виноградники: ряди вздовж горизонталей на сонячних схилах (Рейн)
@@ -249,18 +287,22 @@ vec3 shadeTerrain(vec3 p, vec3 n, bool shadowed) {
         float vband = smoothstep(-0.85, -0.6, p.y) * smoothstep(1.6, 1.1, p.y) * smoothstep(0.35, 0.5, slope) * smoothstep(0.97, 0.88, slope);
         float vmask = vband * max(sunny, 0.5) * smoothstep(0.3, 0.45, noise2(p.xz * 0.6 + 3.0));
         float rows = 0.5 + 0.5 * sin(p.y * 26.0 + noise2(p.xz * 2.0) * 1.5);
+        rows = mix(0.5, rows, smoothstep(40.0, 18.0, gDist)); // ряди вдалині зливаються в один тон
         vec3 vine = mix(vec3(0.30, 0.30, 0.16), vec3(0.27, 0.44, 0.13), smoothstep(0.3, 0.7, rows));
         alb = mix(alb, vine, vmask);
         grass *= 1.0 - vmask;
     }
     // окремі крони: кожна клітинка -- дерево з освітленим і тіньовим боком, між ними темні проміжки
-    vec2 tc = p.xz * 6.0;
+    vec2 tc = p.xz * 6.0; // окремі крони лише на пологому (на кручах near = 0), тож координати згори
     vec2 ci = floor(tc);
     vec2 tf = fract(tc) - 0.5 - 0.3 * (vec2(hash2(ci), hash2(ci + 7.0)) - 0.5);
     float tr = length(tf);
     float crown = smoothstep(0.48, 0.05, tr);
     float litSide = clamp(dot(normalize(tf + 1e-4), normalize(-normalize(SUN).xz + 1e-4)) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 tree = forestCol * (0.25 + 1.3 * crown * (0.55 + 0.45 * litSide) + 0.25 * crowns);
+    // далі за ~40 крони -- рівний тон, без мерехтіння; на кручах візерунок, накладений згори,
+    // розтягується в риски, тож там теж рівний тон (силуети дерев на гребенях лишаються)
+    float near = smoothstep(38.0, 14.0, gDist) * smoothstep(0.72, 0.9, slope);
+    vec3 tree = forestCol * mix(0.75 + 0.1 * crowns, 0.25 + 1.3 * crown * (0.55 + 0.45 * litSide) + 0.25 * crowns, near);
     alb = mix(alb, tree, forest);
     // сніг: вище певної висоти, лише там, де він втримається (не на стінах)
     float snowH = snowLine + 0.5 * noise2(p.xz * 0.6);
@@ -268,8 +310,18 @@ vec3 shadeTerrain(vec3 p, vec3 n, bool shadowed) {
     alb = mix(alb, vec3(0.92, 0.94, 1.0), snow);
     // замок: світлий камінь і темні дахи
     if (castles) {
-        float ch = castleAt(p.xz);
-        if (ch > 0.0) alb = mix(vec3(0.66, 0.60, 0.52), vec3(0.30, 0.12, 0.10), step(1.43, ch));
+        vec2 cc;
+        float ch = castleAt(p.xz, cc);
+        if (ch > 0.0) {
+            float dc;
+            float base = valleyCut(cc, baseShape(cc, 0, dc), dc);
+            float above = p.y - base;
+            if (above > 0.03) {
+                vec3 stone = vec3(0.66, 0.60, 0.52) * (0.85 + 0.15 * noise2(vec2(p.x + p.z, p.y) * 14.0));
+                alb = mix(stone, vec3(0.30, 0.12, 0.10), step(1.40, above)); // дах вежі
+                grass = 0.0;
+            }
+        }
     }
     // мокрий берег
     alb = mix(alb, vec3(0.12, 0.13, 0.10), smoothstep(WATER + 0.12, WATER, p.y));
@@ -299,6 +351,7 @@ float valleyMist(vec3 ro, vec3 rd, float t) {
 
 void main() {
     setup();
+    gDist = 0.0;
     vec2 uv = (gl_FragCoord.xy - 0.5 * resolution) / resolution.y;
     vec3 sunDir = normalize(SUN);
 
@@ -324,13 +377,20 @@ void main() {
     float hit = -1.0;
     bool escaped = false;
     float tPrev = t;
-    for (int i = 0; i < 160; i++) {
+    for (int i = 0; i < 260; i++) { // запас кроків для дрібного кроку біля замків; решта променів зупиняється раніше
         vec3 p = ro + rd * t;
         float d = p.y - terrain(p.xz);
         if (d < 0.0015 * t) { hit = t; break; }
         tPrev = t;
         // зблизька обережно (інакше сходинки на кручах), вдалині ширше -- там помилку не видно
-        t += max(d * mix(0.45, 0.7, smoothstep(12.0, 45.0, t)), 0.008 + t * 0.003);
+        float stp = max(d * mix(0.45, 0.7, smoothstep(12.0, 45.0, t)), 0.008 + t * 0.003);
+        // біля замку стіни вертикальні: великий крок проскакує крізь вежу, тож тут крок дрібний
+        if (castles) {
+            vec3 cn = castleNear(p.z);
+            // лише промені, що йдуть низько, на висоті вежі: небо поруч не має витрачати кроки
+            if (cn.z > 0.5 && d < 2.6 && length(p.xz - cn.xy) < 3.6) stp = min(stp, 0.03 + t * 0.0015);
+        }
+        t += stp;
         // вище найвищої вершини і летить угору -- це небо, далі шукати марно
         if (t > 70.0 || (p.y > 7.0 && rd.y > 0.0)) { escaped = true; break; }
     }
@@ -339,7 +399,7 @@ void main() {
     if (hit < 0.0 && !escaped) hit = t;
     // Уточнення: точка влучання лежить між останнім кроком над рельєфом і першим під ним.
     // Без цього на пологих берегах межа з водою йшла сходинками кроку.
-    if (hit > 0.0 && tPrev < hit && hit < 25.0) { // далі сходинок не видно під туманом
+    if (hit > 0.0 && tPrev < hit) { // і вдалині: інакше край снігового хребта на небі йде сходинками
         float a = tPrev;
         float b = hit;
         for (int i = 0; i < 4; i++) {
@@ -372,6 +432,7 @@ void main() {
             float d = q.y - terrain(q.xz);
             if (d < 0.004 * tr) {
                 vec3 qn = normalize(vec3(terrain(q.xz - vec2(0.05, 0.0)) - terrain(q.xz + vec2(0.05, 0.0)), 0.1, terrain(q.xz - vec2(0.0, 0.05)) - terrain(q.xz + vec2(0.0, 0.05))));
+                gDist = tr + tw;
                 refl = mix(shadeTerrain(q, qn, false) * 0.8, fogCol, 1.0 - exp(-(tr + tw) * 0.045));
                 break;
             }
@@ -387,6 +448,7 @@ void main() {
         float shore = smoothstep(WATER - 0.035, WATER - 0.002, gh);
         if (shore > 0.0) {
             vec3 sn = vec3(0.0, 1.0, 0.0); // біля води майже рівно, повна нормаль тут не варта своєї ціни
+            gDist = tw;
             wc = mix(wc, shadeTerrain(p, sn, false) * 0.75, shore);
             wc += vec3(0.6, 0.55, 0.6) * 0.12 * smoothstep(0.25, 0.0, abs(shore - 0.45)) * (0.7 + 0.3 * sin(time * 1.5 + p.z * 3.0));
         }
@@ -398,6 +460,7 @@ void main() {
         vec3 n = normalAt(p.xz, hit);
         // повітряна перспектива: далеке синішає й світлішає
         float fog = 1.0 - exp(-hit * fogK);
+        gDist = hit;
         col = mix(shadeTerrain(p, n, hit < 32.0), fogCol, fog);
     }
 
