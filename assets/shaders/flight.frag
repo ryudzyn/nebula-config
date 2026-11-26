@@ -32,6 +32,7 @@ float hillAmp; float hillSharp; float peakAmp; float peakFrom; float valleyW;
 vec3 grassCol; vec3 forestCol; vec3 rockCol; vec3 waterCol;
 float forestLo; float forestHi; float forestDens; float meadowTop; float snowLine; float mistAmt;
 bool vineyards; bool castles; bool villages;
+vec3 gRd; // напрям погляду -- для контурного світла
 float gDist; // відстань до точки, яку зараз фарбуємо: дрібні візерунки вдалині згасають
 float wallTo; float camY; float fogK; vec3 airTint; int treeSil; // висота камери, густина повітря, його відтінок, силуети дерев (0 нема, 1 ялини, 2 листяні)
 
@@ -115,6 +116,15 @@ float castleAt(vec2 p, out vec2 c) {
     return h * 2.3;
 }
 
+// Яри й балки: вузькі борозни, що збігають схилами до ріки (вздовж x, вузькі по z).
+// Ріжуть рельєф лише для освітлення (detail >= 2), тож нічого не коштують пошуку перетину.
+float gullies(vec2 p) {
+    float w = noise2(p * 0.3) * 2.0;
+    float g = 1.0 - abs(noise2(vec2(p.x * 0.35 + w, p.y * 2.4)) * 2.0 - 1.0);
+    float g2 = 1.0 - abs(noise2(vec2(p.x * 0.8 - w, p.y * 5.5 + 3.0)) * 2.0 - 1.0);
+    return g * g * g * 0.7 + g2 * g2 * g2 * 0.3;
+}
+
 // Гори й долина без дерев і замків: потрібні, щоб поставити замок на рівну основу
 float baseShape(vec2 p, int detail, out float d) {
     d = abs(p.x - pathX(p.y)) / valleyW;
@@ -161,6 +171,8 @@ float terrainD(vec2 p, int detail) {
         float fm = smoothstep(0.55 - forestDens * 0.4, 0.75 - forestDens * 0.4, noise2(p * 1.1)) * band;
         h += fm * noise2(p * 9.0) * 0.05;
     }
+    // яри лише на схилах долини, не на дні й не на замку
+    if (detail >= 2 && nearCastle < 0.5) h -= gullies(p) * 0.22 * smoothstep(1.6, 3.5, d) * smoothstep(-0.8, 0.2, h);
     h = valleyCut(p, h, d);
     // замок стоїть на рівній основі: висота від землі в його центрі, а не від схилу під кожною точкою
     if (cs > 0.0) {
@@ -176,8 +188,9 @@ float terrain(vec2 p) { return terrainD(p, 0); }
 vec3 normalAt(vec2 p, float t) {
     float e = 0.01 + t * 0.002;
     int det = t < 12.0 ? 3 : (t < 30.0 ? 2 : 0); // далеко дрібні октави все одно не видно
-    return normalize(vec3(terrainD(p - vec2(e, 0.0), det) - terrainD(p + vec2(e, 0.0), det), 2.0 * e,
-                          terrainD(p - vec2(0.0, e), det) - terrainD(p + vec2(0.0, e), det)));
+    // три виміри висоти замість чотирьох (різниця вперед): помітно дешевше, на око те саме
+    float h0 = terrainD(p, det);
+    return normalize(vec3(h0 - terrainD(p + vec2(e, 0.0), det), e, h0 - terrainD(p + vec2(0.0, e), det)));
 }
 
 const vec3 SUN = vec3(-0.62, 0.13, 0.78);
@@ -304,6 +317,8 @@ vec3 shadeTerrain(vec3 p, vec3 n, bool shadowed) {
     float near = smoothstep(38.0, 14.0, gDist) * smoothstep(0.72, 0.9, slope);
     vec3 tree = forestCol * mix(0.75 + 0.1 * crowns, 0.25 + 1.3 * crown * (0.55 + 0.45 * litSide) + 0.25 * crowns, near);
     alb = mix(alb, tree, forest);
+    // на кручах крізь рослинність проступає скеля
+    alb = mix(alb, rock, smoothstep(0.62, 0.42, slope) * (0.35 + 0.4 * noise2(p.xz * 2.5)));
     // сніг: вище певної висоти, лише там, де він втримається (не на стінах)
     float snowH = snowLine + 0.5 * noise2(p.xz * 0.6);
     float snow = smoothstep(snowH, snowH + 0.25, p.y) * smoothstep(0.45, 0.7, slope);
@@ -333,7 +348,18 @@ vec3 shadeTerrain(vec3 p, vec3 n, bool shadowed) {
     vec3 sunLight = vec3(1.0, 0.58, 0.32) * dif * 1.7 * sh;
     vec3 skyLight = vec3(0.36, 0.39, 0.62) * (0.5 + 0.5 * n.y) * 1.0;
     float occl = 0.55 + 0.45 * smoothstep(-1.2, 0.6, p.y); // ущелини темніші
-    vec3 light = sunLight + skyLight * occl + vec3(0.5, 0.5, 0.7) * moonL * 0.15;
+    // затінення заглибин: дно яру й западини, де сусідні схили вищі за точку, отримують менше неба
+    float gl = gDist < 30.0 ? gullies(p.xz) : 0.0;
+    float cav = 1.0;
+    if (gDist < 25.0) {
+        float hx = 0.5 * (terrain(p.xz + vec2(0.7, 0.0)) + terrain(p.xz - vec2(0.7, 0.0)));
+        cav = clamp(1.0 - (hx - p.y) * 0.9, 0.45, 1.0);
+    }
+    cav *= 1.0 - gl * 0.45 * smoothstep(-0.8, 0.2, p.y);
+    // контурне світло: коли дивишся в бік сонця, краї схилів спалахують
+    float rim = pow(1.0 - max(dot(n, -gRd), 0.0), 4.0) * smoothstep(-0.1, 0.5, dot(gRd, sunDir)) * sh;
+    vec3 light = sunLight * (0.75 + 0.25 * cav) + skyLight * occl * cav + vec3(0.5, 0.5, 0.7) * moonL * 0.15
+               + vec3(1.0, 0.62, 0.38) * rim * 0.9;
     // сніг відбиває більше неба
     light += vec3(0.25, 0.28, 0.45) * snow * 0.6;
     return alb * light;
@@ -367,6 +393,7 @@ void main() {
     vec3 up = cross(fw, rt);
     vec3 rd = normalize(fw + 0.9 * (uv.x * rt + (uv.y + 0.12) * up));
 
+    gRd = rd;
     vec3 col = skyColor(rd, z, true);
     float sunAmt = pow(max(dot(rd, sunDir), 0.0), 3.0);
     vec3 fogCol = mix(vec3(0.48, 0.47, 0.64), vec3(1.0, 0.64, 0.44), sunAmt) * airTint;
@@ -461,6 +488,8 @@ void main() {
         // повітряна перспектива: далеке синішає й світлішає
         float fog = 1.0 - exp(-hit * fogK);
         gDist = hit;
+        // повітря густіше внизу: підніжжя тонуть в імлі, вершини чисті -- так плани розходяться
+        fog = 1.0 - exp(-hit * fogK * (0.45 + 0.9 * exp(-max(p.y - WATER, 0.0) * 0.55)));
         col = mix(shadeTerrain(p, n, hit < 32.0), fogCol, fog);
     }
 
