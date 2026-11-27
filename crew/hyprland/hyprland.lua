@@ -313,6 +313,9 @@ local binds = {
     { key = "SUPER + Z", desc = "Тримай і говори", action = hl.dsp.exec_cmd("sich start") },
     { key = "SUPER + Z", desc = "Відпустив — Січ виконує", action = hl.dsp.exec_cmd("sich stop"), opts = { release = true } },
     { key = "SUPER + SHIFT + Z", desc = "Написати Січу текстом", action = hl.dsp.exec_cmd("sich type") },
+    -- Диктування: той самий запис, але текст (Whisper + Gemini причісує) вставляється в активне поле
+    { key = "SUPER + X", desc = "Диктування: тримай і говори", action = hl.dsp.exec_cmd("sich start dictate") },
+    { key = "SUPER + X", desc = "Відпустив — текст у поле", action = hl.dsp.exec_cmd("sich stop"), opts = { release = true } },
     { section = "Утиліти" },
     -- Немає нативного еквіваленту в ETEA -- лишаються окремими
     -- інструментами/скриптами (nwg-look конфігурує GTK-тему застосунків
