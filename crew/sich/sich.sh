@@ -10,7 +10,8 @@
 
 run="${XDG_RUNTIME_DIR:-/tmp}/sich"
 hub="${SICH_HUB:-http://127.0.0.1:8095}"
-MAX=30
+MAX=30          # команда Січу
+MAX_DICTATE=90  # диктування буває довшим (2026-11-27 перший тест уперся в 30 с)
 mkdir -p "$run"
 
 owner() { tailscale status --json | jq -r '.User[(.Self.UserID | tostring)].LoginName'; }
@@ -99,9 +100,11 @@ start)
   rm -f "$run/rec.wav"
   date +%s%N >"$run/session"
   echo "${2:-ask}" >"$run/mode"
-  timeout "$MAX" pw-record --rate 16000 --channels 1 --format s16 "$run/rec.wav" &
+  max=$MAX
+  [ "${2:-}" = dictate ] && max=$MAX_DICTATE
+  timeout "$max" pw-record --rate 16000 --channels 1 --format s16 "$run/rec.wav" &
   echo $! >"$run/pid"
-  sat listening || note "Січ слухає…" "" "$((MAX * 1000))"
+  sat listening || note "Січ слухає…" "" "$((max * 1000))"
   ;;
 stop)
   [ -f "$run/pid" ] || exit 0
