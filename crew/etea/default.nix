@@ -10,12 +10,12 @@ let
   # Налаштування -- не тут, а в ~/.config/etea/settings.json (GUI, Super+,).
   etea = pkgs.stdenvNoCC.mkDerivation {
     pname = "etea-shell";
-    version = "0-unstable-2026-11-25";
+    version = "0-unstable-2026-11-30";
     src = pkgs.fetchFromGitHub {
       owner = "ryudzyn";
       repo = "etea-shell";
-      rev = "da73f989a7598cc1e9cc75b56ff9632290728943";
-      hash = "sha256-w5P3DzN0H19SUYzOMnBjJcEbsBsZzn3eNMWGUGJCduQ=";
+      rev = "0f846087ca989bb8fd24eb33ab27f8be5645d30c";
+      hash = "sha256-4XT5S9vbSn6hq8AloESia4n5498CSbkwpJQrcZ1fba0=";
     };
     # На NixOS немає /usr/share: без цього порожній список мов у Settings
     postPatch = ''
