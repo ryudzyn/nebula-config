@@ -19,6 +19,7 @@
     ./etea
     ./hyprlock.nix
     ./gdocs-open.nix
+    ./ascension-pack.nix
     ./wezterm.nix
     ./kando.nix
     ./gzml.nix
