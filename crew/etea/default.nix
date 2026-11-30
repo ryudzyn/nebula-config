@@ -14,8 +14,8 @@ let
     src = pkgs.fetchFromGitHub {
       owner = "ryudzyn";
       repo = "etea-shell";
-      rev = "f9296497bed99c5a5d4ccaac21e75a840b3a6b18";
-      hash = "sha256-lptPPoUnHcWWrJ6iqMd8jlZAOh8N05s86gxgnJCyxCs=";
+      rev = "544afbfc39cf201979d3affb3d78318603fdbbbe";
+      hash = "sha256-YcYI0zcF+7XqrO5aL2/cURxDEdi9CZ/5e2cEq6+E9Mk=";
     };
     # На NixOS немає /usr/share: без цього порожній список мов у Settings
     postPatch = ''
