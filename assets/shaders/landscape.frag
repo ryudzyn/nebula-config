@@ -528,6 +528,52 @@ vec3 drawRocks(vec3 col, vec2 uv, float px) {
     return col;
 }
 
+// Кораблик (notebook 2026-11-25: «виглядає дивно»): замість овалу з плямою -- силует з
+// загостреним носом, двома кілями, освітленим склом кабіни, вогнем двигуна зі шлейфом і
+// бортовим вогником, що блимає. p -- координати відносно центру, s -- половина довжини.
+vec3 drawShip(vec3 col, vec2 uv, vec2 sp, float tilt, float s, vec3 hullCol, float px) {
+    vec2 p = (uv - sp) / s;
+    float c = cos(tilt), sn = sin(tilt);
+    p = vec2(c * p.x + sn * p.y, -sn * p.x + c * p.y);
+    float aa = px / s;
+    if (abs(p.x) > 3.5 || abs(p.y) > 1.2) return col;
+
+    // Корпус: товщина вздовж осі -- округла корма, рівна середина, гострий ніс
+    float h = 0.22 * clamp((1.0 - p.x) / 0.75, 0.0, 1.0) * sqrt(clamp((p.x + 1.0) / 0.3, 0.0, 1.0));
+    float hull = smoothstep(aa, -aa, abs(p.y + 0.02 * p.x) - h) * step(-1.0, p.x) * step(p.x, 1.0) * step(0.001, h);
+    // Кілі: верхній вищий, нижній коротший, обидва скошені назад
+    float finT = max(max(p.x + 0.45 + (p.y - 0.15) * 0.9, -p.x - 1.0 + (p.y - 0.15) * 0.35), max(p.y - 0.58, 0.12 - p.y));
+    float finB = max(max(p.x + 0.6 - (p.y + 0.12) * 0.9, -p.x - 0.98 - (p.y + 0.12) * 0.3), max(-p.y - 0.4, p.y + 0.1));
+    float fins = smoothstep(aa, -aa, min(finT, finB) * 0.7);
+    float body = max(hull, fins);
+
+    // Світло зверху: верхній край корпусу світліший, низ у тіні
+    vec3 hc = mix(hullCol * 0.7, hullCol * 1.9 + vec3(0.04), smoothstep(-0.15, 0.2, p.y));
+    // тонка панельна смуга вздовж корпусу
+    hc *= 1.0 - 0.35 * smoothstep(aa * 1.5, 0.0, abs(p.y + 0.03)) * step(-0.8, p.x) * step(p.x, 0.5);
+    col = mix(col, hc, body);
+    // тонкий світлий контур зверху, щоб силует читався й на чорному космосі
+    float edge = hull * smoothstep(aa * 4.0, 0.0, h - (p.y + 0.02 * p.x)) * step(0.0, p.y);
+    col += vec3(0.30, 0.32, 0.45) * edge * 0.7;
+
+    // Скло кабіни з відблиском
+    vec2 w = (p - vec2(0.42, 0.07)) / vec2(0.2, 0.075);
+    float glass = smoothstep(1.0 + aa * 8.0, 1.0 - aa * 8.0, length(w));
+    col = mix(col, mix(vec3(0.35, 0.65, 0.85), vec3(0.85, 0.95, 1.0), smoothstep(0.0, 0.8, w.y - w.x * 0.3)), glass * 0.9);
+
+    // Двигун: тремтливий вогонь і шлейф, що тане позаду
+    float fl = 0.85 + 0.15 * sin(time * 37.0) * sin(time * 23.0);
+    float tail = max(-1.0 - p.x, 0.0);
+    float trail = exp(-tail * 1.1) * exp(-abs(p.y) * (18.0 + tail * 4.0)) * step(p.x, -0.95);
+    col += vec3(1.0, 0.55, 0.25) * trail * 0.7 * fl;
+    col += vec3(1.0, 0.85, 0.6) * exp(-length((p - vec2(-1.05, 0.0)) * vec2(1.6, 3.0)) * 4.0) * 0.9 * fl;
+
+    // Бортовий вогник на кілі: короткий спалах раз на півтори секунди
+    float blink = step(0.85, fract(time / 1.5));
+    col += vec3(1.0, 0.25, 0.2) * blink * exp(-length(p - vec2(-0.93, 0.55)) * 18.0);
+    return col;
+}
+
 void main() {
     float px = 1.5 / resolution.y;
     vec2 uv = gl_FragCoord.xy / resolution.y;
@@ -584,10 +630,9 @@ void main() {
     // Кораблик раз на кілька хвилин
     float st = fract(time / 240.0 + scene * 0.13);
     vec2 sp2 = vec2(mix(-0.2, aspect + 0.2, st), 0.80 + 0.03 * sin(st * 6.28));
-    vec2 q = (uv - sp2) * vec2(1.0, 3.2);
-    float ship = smoothstep(0.012 + px, 0.012 - px, length(q) + q.x * 0.6);
-    col = mix(col, vec3(0.12, 0.10, 0.22) * 0.6, ship);
-    col += vec3(1.0, 0.6, 0.3) * smoothstep(0.006, 0.0, length(uv - sp2 + vec2(0.017, 0.0)));
+    // нахил -- по дотичній до хвилястої траєкторії
+    float tilt = atan(0.03 * 6.28 * cos(st * 6.28), aspect + 0.4);
+    col = drawShip(col, uv, sp2, tilt, 0.022, vec3(0.12, 0.10, 0.22) * 0.6, px);
 
     // Пагорби: від далекого до ближнього, з серпанком і дрібницями
     for (int i = 0; i < 5; i++) {
